@@ -125,16 +125,23 @@
       display: flex; align-items: center;
       padding: calc(var(--header-h) + 3rem) 0 5rem;
     }
-    /* 月：左上から光を受ける、淡い円ひとつ */
+    /* 光の流れ：淡い光の帯ときらめき（描画はページ末尾のスクリプト） */
     .hero::before {
-      content: ""; position: absolute; z-index: -1;
-      width: min(82vw, 46rem, 78vh); aspect-ratio: 1; border-radius: 50%;
-      right: -8vw; top: 9%;
-      background: radial-gradient(circle at 36% 34%, #fffefb 0 32%, #f8f3e9 52%, #e9e0d0 72%, #ddd2bf 100%);
-      box-shadow: 0 0 7rem 2rem rgb(255 253 246 / .9);
-      animation: moonrise 2.4s ease-out both;
+      content: ""; position: absolute; inset: 0; z-index: -2;
+      background:
+        radial-gradient(60% 55% at 78% 38%, rgb(255 254 250 / .95), transparent 70%),
+        radial-gradient(50% 50% at 95% 80%, rgb(232 220 196 / .55), transparent 70%),
+        radial-gradient(45% 45% at 60% 95%, rgb(233 226 233 / .5), transparent 70%);
     }
-    @keyframes moonrise { from { opacity: 0; transform: translateY(1.5rem); } }
+    .hero::after {
+      content: ""; position: absolute; inset: auto 0 0; height: 9rem; z-index: -1;
+      background: linear-gradient(transparent, var(--offwhite));
+    }
+    .hero-flow {
+      position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%;
+      pointer-events: none; animation: flow-in 2.4s ease-out both;
+    }
+    @keyframes flow-in { from { opacity: 0; } }
     .hero-grid {
       display: grid; grid-template-columns: 1fr auto;
       grid-template-areas: "name tagline" "lead tagline";
@@ -147,7 +154,7 @@
     }
     .hero-sub {
       font: 400 clamp(1.15rem, 2.4vw, 1.6rem)/1.5 var(--latin);
-      letter-spacing: .28em; color: var(--gold-ink); margin-top: 1rem;
+      letter-spacing: .28em; color: var(--gold-ink); margin-bottom: 1.25rem;
     }
     /* タグラインは縦書き */
     .tagline {
@@ -277,7 +284,6 @@
       :root { --header-h: 5.75rem; }
       .header-inner { flex-direction: column; justify-content: center; gap: .5rem; }
       .hero { padding-top: calc(var(--header-h) + 2rem); }
-      .hero::before { width: 115vw; right: -40vw; top: 14%; }
       .hero-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "tagline" "lead"; row-gap: 2rem; }
       .hero h1 { font-size: clamp(3.4rem, 19vw, 5.5rem); }
       .tagline { justify-self: center; font-size: 1.25rem; line-height: 2; letter-spacing: .18em; }
@@ -323,10 +329,11 @@
 
     <!-- ========== TOP ========== -->
     <section class="hero" id="top">
+      <canvas class="hero-flow" aria-hidden="true"></canvas>
       <div class="wrap hero-grid">
         <div class="hero-name">
-          <h1>Moon <span class="nowrap">Blanc</span></h1>
           <p class="hero-sub">Creative Office</p>
+          <h1>Moon <span class="nowrap">Blanc</span></h1>
         </div>
         <p class="tagline"><span>声と言葉で、</span><span>ぬくもりと余白を紡ぐ。</span></p>
         <p class="hero-lead">Moon&nbsp;Blancは、<wbr>オーディオドラマや<wbr>朗読劇の<wbr>企画・<wbr>制作を<wbr>中心に、<wbr>豊かな<wbr>物語と<wbr>心の<wbr>余白を<wbr>創る<wbr>クリエイティブオフィスです。</p>
@@ -541,6 +548,128 @@
           status.textContent = 'コピーできませんでした。アドレスを長押し、または選択してコピーしてください';
         }
       });
+    })();
+
+    // TOP：流れる光の帯ときらめき
+    (() => {
+      const canvas = document.querySelector('.hero-flow');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+      /* ▼ 調整用：数字を変えると印象が変わります */
+      const SPEED = 1;      // 流れる速さ（0.5でゆっくり）
+      const SPARKLE = 1;    // きらめきの量（0.5で控えめ、1.5で華やか）
+
+      const TAU = Math.PI * 2;
+      const RIBBONS = [
+        { off: -.03, amp: .085, wid: .15, k: 1.15, ph: 0,   sp: .16, n: 46, c: '169,140,84',  a: .30 },
+        { off: .07,  amp: .10,  wid: .11, k: .95,  ph: 2.1, sp: -.12, n: 34, c: '196,168,116', a: .30 },
+        { off: -.12, amp: .07,  wid: .09, k: 1.35, ph: 4.2, sp: .20, n: 24, c: '178,164,186', a: .26 }
+      ];
+      let W = 0, H = 0, small = false, L = 0, ang = 0, ox = 0, oy = 0, unit = 0, dust = [], raf = 0, last = 0, visible = true;
+
+      // きらめきの素材（丸い光／十字の光）を先に描いておく
+      const sprite = (star) => {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const g = c.getContext('2d'); g.translate(32, 32);
+        const glow = g.createRadialGradient(0, 0, 0, 0, 0, star ? 15 : 30);
+        glow.addColorStop(0, 'rgba(255,253,244,1)');
+        glow.addColorStop(.3, 'rgba(214,180,112,.95)');
+        glow.addColorStop(.5, 'rgba(203,170,104,.3)');
+        glow.addColorStop(1, 'rgba(203,170,104,0)');
+        g.fillStyle = glow; g.fillRect(-32, -32, 64, 64);
+        if (star) for (let i = 0; i < 2; i++) {
+          g.beginPath(); g.moveTo(-31, 0); g.quadraticCurveTo(0, 1.8, 31, 0); g.quadraticCurveTo(0, -1.8, -31, 0);
+          g.fillStyle = 'rgba(190,154,86,.95)'; g.fill(); g.rotate(Math.PI / 2);
+        }
+        if (star) { g.beginPath(); g.arc(0, 0, 3, 0, TAU); g.fillStyle = '#fffdf5'; g.fill(); }
+        return c;
+      };
+      const dot = sprite(false), star = sprite(true);
+
+      // 帯の上の位置（s：流れ方向 0〜1、u：帯の幅方向 -1〜1）
+      const at = (b, s, u, t) => {
+        const p = s * TAU * b.k + b.ph + t * b.sp;
+        const mid = b.off + b.amp * Math.sin(p) + b.amp * .4 * Math.sin(p * 1.9 - t * .11);
+        const twist = Math.sin(p * .8 + 1.1 + t * .07) * .85 + .15 * Math.sin(p * 2.3);
+        return (mid + b.wid * u * twist + .035 * Math.sin(p * 1.4 + u * 2.2)) * unit;
+      };
+
+      const resize = () => {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || (w === W && h === H)) return;
+        W = w; H = h; small = W <= 600;
+        const dpr = Math.min(devicePixelRatio || 1, 2);
+        canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const x0 = small ? -.25 * W : .08 * W, y0 = small ? .84 * H : 1.12 * H;
+        const x1 = 1.15 * W, y1 = small ? .16 * H : .02 * H;
+        ox = x0; oy = y0; L = Math.hypot(x1 - x0, y1 - y0); ang = Math.atan2(y1 - y0, x1 - x0);
+        unit = small ? H * .72 : Math.min(H, W * .75) * 1.15;
+        const n = Math.round((small ? 170 : 380) * SPARKLE);
+        dust = Array.from({ length: n }, (_, i) => ({
+          b: RIBBONS[i % 3], s: Math.random(), u: (Math.random() * 2 - 1) * (i % 4 ? 1 : 1.9),
+          v: .006 + Math.random() * .014, r: 1.5 + Math.random() ** 4 * 4.5, ph: Math.random() * TAU,
+          tw: .5 + Math.random() * 1.3, star: i % 6 === 0
+        }));
+      };
+
+      const draw = (t) => {
+        ctx.clearRect(0, 0, W, H);
+        ctx.save(); ctx.translate(ox, oy); ctx.rotate(ang);
+        const steps = small ? 36 : 64, power = small ? .8 : 1;
+        for (const b of RIBBONS) {
+          const n = small ? Math.round(b.n * .7) : b.n;
+          const fade = ctx.createLinearGradient(0, 0, L, 0);
+          const m = .5 + .16 * Math.sin(t * .25 + b.ph);   // 帯の上をゆっくり動く艶
+          [[0, .12], [m - .22, .5], [m, 1], [m + .2, .55], [1, .35]].forEach(([p, a]) => fade.addColorStop(p, `rgba(${b.c},${a})`));
+          // 薄絹のような面
+          ctx.fillStyle = fade; ctx.globalAlpha = .035 * power;
+          for (let j = 0; j < 6; j++) {
+            const u0 = -1 + j / 3, u1 = u0 + .5;
+            ctx.beginPath();
+            for (let i = 0; i <= steps; i++) ctx.lineTo(i / steps * L, at(b, i / steps, u0, t));
+            for (let i = steps; i >= 0; i--) ctx.lineTo(i / steps * L, at(b, i / steps, u1, t));
+            ctx.fill();
+          }
+          // 細い光の糸
+          ctx.strokeStyle = fade; ctx.lineWidth = .7;
+          for (let j = 0; j < n; j++) {
+            const u = j / (n - 1) * 2 - 1;
+            ctx.globalAlpha = b.a * power * (.35 + .65 * Math.abs(Math.sin(j * 1.7 + b.ph)));
+            ctx.beginPath();
+            for (let i = 0; i <= steps; i++) ctx.lineTo(i / steps * L, at(b, i / steps, u, t));
+            ctx.stroke();
+          }
+        }
+        // きらめき
+        for (const d of dust) {
+          const s = (d.s + t * d.v) % 1, y = at(d.b, s, d.u, t);
+          const tw = (.5 + .5 * Math.sin(t * d.tw + d.ph)) ** (d.star ? 3 : 2);
+          const edge = Math.min(1, s * 7, (1 - s) * 7);
+          ctx.globalAlpha = (d.star ? tw : .2 + .8 * tw) * edge;
+          const r = d.star ? (6 + d.r * 1.7) * (.6 + .4 * tw) : d.r;
+          ctx.save(); ctx.translate(s * L, y); ctx.rotate(-ang);
+          ctx.drawImage(d.star ? star : dot, -r, -r, r * 2, r * 2);
+          ctx.restore();
+        }
+        ctx.restore();
+      };
+
+      const loop = (now) => {
+        raf = requestAnimationFrame(loop);
+        if (now - last < 30) return;           // 約30コマ/秒に抑えて電池を節約
+        last = now; draw(20 + now / 1000 * SPEED);
+      };
+      const update = () => {
+        cancelAnimationFrame(raf); raf = 0;
+        resize();
+        if (still.matches) draw(20);           // 「視差効果を減らす」設定の方には静止画
+        else if (visible) raf = requestAnimationFrame(loop);
+      };
+      new IntersectionObserver(([e]) => { visible = e.isIntersecting; update(); }).observe(canvas);
+      new ResizeObserver(update).observe(canvas);
+      still.addEventListener('change', update);
     })();
   </script>
 </body>
